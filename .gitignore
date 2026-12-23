@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+kernel/kernel.bin
+kernel/kernel.o
+kernel/kernel.elf
+user/user.o
+user/user.elf
+user/user.bin
