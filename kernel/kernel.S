@@ -533,11 +533,27 @@ blk_write:
     ret
 
 /* ============ 极简文件系统 (HEXFS) ============ */
-/* fs_ls: 列目录 (读扇区0文件数 + 扇区1目录表) */
+/* fs_ls: 列目录, x0=flags (bit0=-a 显示隐藏, bit1=-l 长格式) */
 fs_ls:
-    stp x29, x30, [sp, #-32]!
+    stp x29, x30, [sp, #-48]!
     stp x19, x20, [sp, #16]
+    stp x21, x22, [sp, #32]
     mov x29, sp
+    mov x22, x0                    /* flags */
+    /* -a: 显示 . 和 .. */
+    tbz w22, #0, ls_read_dir
+    tbz w22, #1, ls_a_short
+    ldr x0, =str_ls_dot_l
+    bl uart_puts
+    ldr x0, =str_ls_dotdot_l
+    bl uart_puts
+    b ls_read_dir
+ls_a_short:
+    ldr x0, =str_ls_dot
+    bl uart_puts
+    ldr x0, =str_ls_dotdot
+    bl uart_puts
+ls_read_dir:
     /* 读扇区 0, 拿文件数 */
     mov x0, #0
     bl blk_read
@@ -550,28 +566,58 @@ fs_ls:
     add x19, x19, #16             /* 目录表起始 */
     /* 遍历 */
     mov w21, #0
-1:  cmp w21, w20
-    b.ge 4f
-    /* 打印 name */
+ls_loop:
+    cmp w21, w20
+    b.ge ls_done
+    /* 隐藏文件过滤 */
+    ldrb w0, [x19]
+    cmp w0, #'.'
+    b.ne ls_show
+    tbz w22, #0, ls_next          /* 无 -a 时跳过隐藏文件 */
+ls_show:
+    tbz w22, #1, ls_short_fmt
+    /* 长格式: -rw-r--r-- <size> <name>\r\n */
+    ldr x0, =str_ls_perm
+    bl uart_puts
+    ldr w0, [x19, #16]
+    bl print_dec
+    mov w0, #' '
+    bl uart_putc
+    bl ls_print_name
+    b ls_eol
+ls_short_fmt:
+    /* 短格式: <name> <size>\r\n (兼容原输出) */
+    bl ls_print_name
+    mov w0, #' '
+    bl uart_putc
+    ldr w0, [x19, #16]
+    bl print_dec
+ls_eol:
+    ldr x0, =str_nl
+    bl uart_puts
+ls_next:
+    add x19, x19, #32
+    add w21, w21, #1
+    b ls_loop
+ls_done:
+    ldp x19, x20, [sp, #16]
+    ldp x21, x22, [sp, #32]
+    ldp x29, x30, [sp], #48
+    ret
+
+/* ls_print_name: x19 = 目录条目指针, 打印 16 字节 name */
+ls_print_name:
+    stp x29, x30, [sp, #-16]!
     mov w9, #0
-2:  ldrb w0, [x19, w9, sxtw]
-    cbz w0, 3f
+ls_pn:
+    ldrb w0, [x19, w9, sxtw]
+    cbz w0, ls_pn_ret
     bl uart_putc
     add w9, w9, #1
     cmp w9, #16
-    b.lt 2b
-3:  mov w0, #' '
-    bl uart_putc
-    /* 打印 size */
-    ldr w0, [x19, #16]
-    bl print_dec
-    ldr x0, =str_nl
-    bl uart_puts
-    add x19, x19, #32
-    add w21, w21, #1
-    b 1b
-4:  ldp x19, x20, [sp, #16]
-    ldp x29, x30, [sp], #32
+    b.lt ls_pn
+ls_pn_ret:
+    ldp x29, x30, [sp], #16
     ret
 
 /* fs_cat: x0 = 文件名指针, 读并打印文件内容 */
@@ -2643,6 +2689,44 @@ do_run:
     b 1b
 
 do_ls:
+    /* 解析选项: -a (bit0), -l (bit1); 支持 "ls -a -l" / "ls -al" */
+    ldr x0, =input_buf
+    add x0, x0, #2                /* 跳过 "ls" */
+    mov w19, #0                   /* flags */
+do_ls_opt:
+    ldrb w1, [x0]
+    cmp w1, #' '
+    b.eq do_ls_spc
+    cmp w1, #0
+    b.eq do_ls_run
+    cmp w1, #'-'
+    b.ne do_ls_run
+    add x0, x0, #1                /* 跳过 '-' */
+do_ls_ch:
+    ldrb w1, [x0]
+    cmp w1, #'a'
+    b.eq do_ls_a
+    cmp w1, #'l'
+    b.eq do_ls_l
+    cmp w1, #0
+    b.eq do_ls_run
+    cmp w1, #' '
+    b.eq do_ls_opt
+    add x0, x0, #1
+    b do_ls_ch
+do_ls_a:
+    orr w19, w19, #1
+    add x0, x0, #1
+    b do_ls_ch
+do_ls_l:
+    orr w19, w19, #2
+    add x0, x0, #1
+    b do_ls_ch
+do_ls_spc:
+    add x0, x0, #1
+    b do_ls_opt
+do_ls_run:
+    mov x0, x19
     bl fs_ls
     b 1b
 
@@ -2877,3 +2961,10 @@ str_langusage: .asciz "[LANG] 用法: lang set zh-cn | lang set en\r\n"
 
 /* 1000 条指令的 help 文本 (英文+中文), 由 gen_help.py 生成 */
 .include "helpdata.inc"
+
+.section .rodata
+str_ls_perm:   .asciz "-rw-r--r-- "
+str_ls_dot:    .asciz ".\r\n"
+str_ls_dotdot: .asciz "..\r\n"
+str_ls_dot_l:  .asciz "drwxr-xr-x 0 .\r\n"
+str_ls_dotdot_l: .asciz "drwxr-xr-x 0 ..\r\n"
