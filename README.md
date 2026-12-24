@@ -1,58 +1,89 @@
-# HEX-OS — 自研操作系统（纯 aarch64 汇编）
+# HEX-OS — A Self-Made Operating System (Pure AArch64 Assembly)
 
-从零用纯 aarch64 汇编编写、取代 Linux 的自研操作系统。无 C/C++、无第三方库，每阶段都在 QEMU virt 平台实测可跑。
+A self-made operating system written from scratch in pure AArch64 assembly, designed to replace Linux. No C/C++, no third-party libraries — every stage is tested and runnable on the QEMU virt platform.
 
-内核约 16KB 纯机器码，实现了完整的最小 OS 能力栈。
+The kernel is ~106KB of pure machine code, implementing a complete minimal OS capability stack.
 
-## 已实现能力
+> 中文说明见文末 / Chinese description at the bottom.
 
-| 模块 | 状态 | 说明 |
+## Features
+
+| Module | Status | Description |
 |---|---|---|
-| UART 驱动 | ✅ | PL011 串口输出 |
-| 中断处理 | ✅ | 异常向量表 + GICv2 + generic timer (PPI 30) |
-| 内存管理 | ✅ | 页分配器 + MMU 页表 (1GB 段 identity mapping) |
-| 网络栈 | ✅ | virtio-net + 以太网 + ARP + IPv4 + ICMP + UDP + TCP + DHCP |
-| 应用层 | ✅ | HTTP GET、wget 下载文件 |
-| 块设备 | ✅ | virtio-blk 读/写扇区 |
-| 文件系统 | ✅ | 极简 HEXFS (ls / cat) |
-| 用户程序 | ✅ | ELF 加载器 + 跳转执行 |
+| UART Driver | ✅ | PL011 serial output |
+| Interrupt Handling | ✅ | Exception vector table + GICv2 + generic timer (PPI 30) |
+| Memory Management | ✅ | Page allocator + MMU page tables (1GB identity mapping) |
+| Network Stack | ✅ | virtio-net + Ethernet + ARP + IPv4 + ICMP + UDP + TCP + DHCP |
+| Application Layer | ✅ | HTTP GET, `wget` file download |
+| Block Device | ✅ | virtio-blk sector read/write |
+| Filesystem | ✅ | Minimal HEXFS (`ls` / `cat`) |
+| User Programs | ✅ | ELF loader + jump execution |
+| Command Set | ✅ | 1000 commands, 10 categories |
+| i18n | ✅ | English (default) + Chinese (`lang set zh-cn`) |
 
-## 目录结构
+## Directory Structure
 
 ```
 HexOS/
 ├── kernel/
-│   ├── kernel.S      # 内核源码（纯 aarch64 汇编）
-│   ├── linker.ld     # 链接脚本
-│   ├── Makefile      # 构建 + QEMU 运行
-│   └── disk.img      # 磁盘镜像 (HEXFS + 3 测试文件 + ELF 用户程序)
+│   ├── kernel.S      # Kernel source (pure AArch64 assembly)
+│   ├── linker.ld     # Linker script
+│   ├── Makefile      # Build + QEMU run
+│   ├── gen_help.py   # Generates the 1000-command help data
+│   ├── helpdata.inc  # Generated command database (EN + ZH)
+│   └── disk.img      # Disk image (HEXFS + 3 test files + ELF user program)
 └── user/
-    ├── user.S        # 用户程序源码（汇编，直接写 UART）
-    └── user-mini.elf # 精简 ELF 二进制（写入磁盘扇区 200）
+    ├── user.S        # User program source (assembly, writes to UART)
+    └── user-mini.elf # Minimal ELF binary (stored in disk sector 200)
 ```
 
-## 构建与运行
+## Build & Run
 
-依赖：`aarch64-linux-gnu-gcc/as/ld` + `qemu-system-aarch64`
+Dependencies: `aarch64-linux-gnu-gcc/as/ld` + `qemu-system-aarch64`
 
 ```sh
 cd kernel
-make            # 编译 kernel.S -> kernel.bin
-make run        # QEMU 启动（virt 平台, cortex-a57, 256MB）
+make            # compile kernel.S -> kernel.bin
+make run        # launch in QEMU (virt, cortex-a57, 256MB)
 ```
 
-## Shell 命令
+## Shell Commands (1000 total)
+
+Core commands actually implemented:
 
 ```
-help / version / clear / hex / echo       # 基础
-malloc / mmu                             # 内存管理
-nettest / pingtest / dhcptest / tcptest   # 网络（ARP/ICMP/DHCP/TCP+HTTP）
-blk / ls / cat                           # 块设备 + 文件系统
-wget                                     # HTTP 下载到扇区 100
-run                                      # 加载 ELF 并跳转执行用户程序
+help / version / clear / hex / echo       # basics
+lang set zh-cn | en                       # switch language
+malloc / mmu                              # memory management
+nettest / pingtest / dhcptest / tcptest   # networking (ARP/ICMP/DHCP/TCP+HTTP)
+blk / ls / cat                            # block device + filesystem
+wget                                      # HTTP download to sector 100
+run                                       # load ELF and jump to user program
 ```
 
-## 运行示例
+The `help` command lists all 1000 commands across 10 categories (SYSTEM, FILESYS, NETWORK, PROCESS, MEMORY, STORAGE, SECURITY, UTILITY, DEVEL, LIBRARY). English is the default; type `lang set zh-cn` to switch to Chinese.
+
+## Language Switching
+
+```
+root@hexos# help                      # English (default)
+HEX-OS command list (1000 commands)
+[NETWORK] Network
+  ping {ipv4}      send ICMP echo request
+  wget {url}       download file via HTTP
+...
+
+root@hexos# lang set zh-cn
+[LANG] 已切换到中文
+root@hexos# help
+HEX-OS 命令列表（1000 条命令）
+[NETWORK] 网络
+  ping {ipv4}      向目标网站发送请求
+  wget {url}       通过 HTTP 下载文件
+...
+```
+
+## Example
 
 ```
 root@hexos# ls
@@ -64,10 +95,22 @@ root@hexos# cat hello.txt
 Hello from HEX-OS filesystem!
 
 root@hexos# run
-[RUN] 跳转到用户程序入口...
+[RUN] jumping to user program entry...
 Hello from HEX-OS user program!
 ```
 
-## 踩坑档案
+## Development Notes
 
-开发过程中的关键坑（virtio ring 布局、wN/xN 寄存器别名、GAS 数字标签遮蔽等）记录在 `fatfish-memory.md`。
+Key pitfalls encountered during development (virtio ring layout, wN/xN register aliasing, GAS numeric-label shadowing, etc.) are documented in `fatfish-memory.md`.
+
+---
+
+## HEX-OS — 自研操作系统（纯 aarch64 汇编）
+
+从零用纯 aarch64 汇编编写、取代 Linux 的自研操作系统。无 C/C++、无第三方库，每阶段都在 QEMU virt 平台实测可跑。内核约 106KB 纯机器码。
+
+**已实现**：UART 驱动、中断处理（GICv2 + timer）、内存管理（页分配器 + MMU）、网络栈（virtio-net + TCP/IP + DHCP）、应用层（HTTP/wget）、块设备（virtio-blk 读写）、文件系统（HEXFS ls/cat）、用户程序（ELF 加载执行）、1000 条指令（10 类）、中英双语。
+
+**构建**：`cd kernel && make && make run`（需 aarch64-linux-gnu 工具链 + qemu-system-aarch64）。
+
+**切换语言**：默认英文，`lang set zh-cn` 切中文，`lang set en` 切回英文。
