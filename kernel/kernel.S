@@ -2188,12 +2188,13 @@ blk_avail_idx: .skip 2     /* blk available ring 当前 idx */
 blk_last_used: .skip 2     /* blk used ring 上次 idx */
 tick_count:   .skip 8      /* timer tick 计数器 */
 lang:         .skip 4      /* 显示语言: 0=en, 1=zh-cn */
+cmd_word:     .skip 32     /* 提取的命令词 */
 
 .section .text
 shell:
     stp x29, x30, [sp, #-16]!
     mov x29, sp
-1:  /* 提示符 */
+shell_loop: /* 提示符 */
     ldr x0, =str_prompt
     bl uart_puts
     /* 读一行 */
@@ -2205,123 +2206,73 @@ shell:
     ldrb w2, [x0]
     cbz w2, 1b
 
-    /* 解析命令 */
+    /* 提取命令词到 cmd_word (最多 24 字节) */
     ldr x0, =input_buf
+    ldr x1, =cmd_word
+    mov w2, #0
+cmd_extract:
+    ldrb w3, [x0, x2]
+    cmp w3, #' '
+    b.eq cmd_extract_done
+    cmp w3, #9
+    b.eq cmd_extract_done
+    cmp w3, #0
+    b.eq cmd_extract_done
+    cmp w2, #23
+    b.ge cmd_extract_done
+    strb w3, [x1, x2]
+    add x2, x2, #1
+    b cmd_extract
+cmd_extract_done:
+    strb wzr, [x1, x2]
 
-    /* help */
+    /* 遍历 1000 条命令注册表 */
+    ldr x19, =cmd_table
+    ldr x20, =cmd_table_end
+cmd_lookup:
+    cmp x19, x20
+    b.ge cmd_notfound
+    ldr x0, [x19]                  /* 命令名字符串 */
+    ldr x1, =cmd_word
+    bl str_eq
+    cbnz w0, cmd_found
+    add x19, x19, #17              /* 8(name)+1(cat)+8(handler) */
+    b cmd_lookup
+cmd_found:
+    ldr x21, [x19, #9]             /* handler 指针 */
+    ldrb w22, [x19, #8]            /* 分类 ID */
+    cbnz x21, cmd_run_core
+    /* 占位命令: 显示已注册 + 分类 + 参数 */
+    ldr x0, =str_cmd_ok
+    bl uart_puts
+    ldr x0, =cmd_word
+    bl uart_puts
+    ldr x0, =str_cmd_cat
+    bl uart_puts
+    /* 打印分类名 */
+    ldr x0, =cat_names
+    lsl x1, x22, #3
+    ldr x0, [x0, x1]
+    bl uart_puts
+    ldr x0, =str_cmd_end
+    bl uart_puts
+    b shell_loop
+cmd_run_core:
+    blr x21                        /* 调用核心命令, 返回后回 shell */
+    b shell_loop
+cmd_notfound:
     ldr x0, =input_buf
-    ldr x1, =cmd_help
-    bl starts_with
-    cbnz w0, do_help
-
-    /* lang */
-    ldr x0, =input_buf
-    ldr x1, =cmd_lang
-    bl starts_with
-    cbnz w0, do_lang
-
-    /* version */
-    ldr x0, =input_buf
-    ldr x1, =cmd_version
-    bl starts_with
-    cbnz w0, do_version
-
-    /* clear */
-    ldr x0, =input_buf
-    ldr x1, =cmd_clear
-    bl starts_with
-    cbnz w0, do_clear
-
-    /* hex */
-    ldr x0, =input_buf
-    ldr x1, =cmd_hex
-    bl starts_with
-    cbnz w0, do_hex
-
-    /* echo */
-    ldr x0, =input_buf
-    ldr x1, =cmd_echo
-    bl starts_with
-    cbnz w0, do_echo
-
-    /* nettest */
-    ldr x0, =input_buf
-    ldr x1, =cmd_nettest
-    bl starts_with
-    cbnz w0, do_nettest
-
-    /* pingtest */
-    ldr x0, =input_buf
-    ldr x1, =cmd_pingtest
-    bl starts_with
-    cbnz w0, do_pingtest
-
-    /* dhcptest */
-    ldr x0, =input_buf
-    ldr x1, =cmd_dhcptest
-    bl starts_with
-    cbnz w0, do_dhcptest
-
-    /* tcptest */
-    ldr x0, =input_buf
-    ldr x1, =cmd_tcptest
-    bl starts_with
-    cbnz w0, do_tcptest
-
-    /* malloc */
-    ldr x0, =input_buf
-    ldr x1, =cmd_malloc
-    bl starts_with
-    cbnz w0, do_malloc
-
-    /* mmu */
-    ldr x0, =input_buf
-    ldr x1, =cmd_mmu
-    bl starts_with
-    cbnz w0, do_mmu
-
-    /* blk */
-    ldr x0, =input_buf
-    ldr x1, =cmd_blk
-    bl starts_with
-    cbnz w0, do_blk
-
-    /* writetest */
-    ldr x0, =input_buf
-    ldr x1, =cmd_writetest
-    bl starts_with
-    cbnz w0, do_writetest
-
-    /* wget */
-    ldr x0, =input_buf
-    ldr x1, =cmd_wget
-    bl starts_with
-    cbnz w0, do_wget
-
-    /* run */
-    ldr x0, =input_buf
-    ldr x1, =cmd_run
-    bl starts_with
-    cbnz w0, do_run
-
-    /* ls */
-    ldr x0, =input_buf
-    ldr x1, =cmd_ls
-    bl starts_with
-    cbnz w0, do_ls
-
-    /* cat */
-    ldr x0, =input_buf
-    ldr x1, =cmd_cat
-    bl starts_with
-    cbnz w0, do_cat
+    bl uart_puts
+    ldr x0, =str_unk
+    bl uart_puts
+    b shell_loop
 
     /* 未知 */
     ldr x0, =input_buf
     bl uart_puts
     ldr x0, =str_unk
     bl uart_puts
-    b 1b
+    b shell_loop
 
 do_help:
     ldr x0, =lang
@@ -2329,10 +2280,10 @@ do_help:
     cbnz w1, 2f
     ldr x0, =help_en
     bl uart_puts
-    b 1b
+    b shell_loop
 2:  ldr x0, =help_zh
     bl uart_puts
-    b 1b
+    b shell_loop
 
 /* do_lang: lang set zh-cn / lang set en 切换语言 */
 do_lang:
@@ -2380,22 +2331,22 @@ lang_zh:
     str w2, [x1]
     ldr x0, =str_langzh
     bl uart_puts
-    b 1b
+    b shell_loop
 lang_en:
     ldr x1, =lang
     str wzr, [x1]
     ldr x0, =str_langen
     bl uart_puts
-    b 1b
+    b shell_loop
 lang_bad:
     ldr x0, =str_langusage
     bl uart_puts
-    b 1b
+    b shell_loop
 
 do_version:
     ldr x0, =str_ver
     bl uart_puts
-    b 1b
+    b shell_loop
 
 do_clear:
     mov w0, #0x1B
@@ -2412,7 +2363,7 @@ do_clear:
     bl uart_putc
     mov w0, #'H'
     bl uart_putc
-    b 1b
+    b shell_loop
 
 do_hex:
     /* 解析 hex 后的数字 */
@@ -2459,41 +2410,46 @@ do_hex:
     b.ge 6b
     ldr x0, =str_nl
     bl uart_puts
-    b 1b
+    b shell_loop
 
 do_echo:
-    /* 输出 echo 后的文本 */
-    ldr x1, =input_buf
-    add x1, x1, #4       /* 跳过 "echo" */
-2:  ldrb w2, [x1]
+    /* 输出 echo 后的文本 (x19 保存指针, uart_putc 会破坏 x1) */
+    stp x19, x30, [sp, #-16]!
+    ldr x19, =input_buf
+    add x19, x19, #4     /* 跳过 "echo" */
+echo_spc:
+    ldrb w2, [x19]
     cmp w2, #' '
-    b.ne 3f
-    add x1, x1, #1
-    b 2b
-3:  ldrb w0, [x1]
-    cbz w0, 4f
+    b.ne echo_out
+    add x19, x19, #1
+    b echo_spc
+echo_out:
+    ldrb w0, [x19]
+    cbz w0, echo_done
     bl uart_putc
-    add x1, x1, #1
-    b 3b
-4:  ldr x0, =str_nl
+    add x19, x19, #1
+    b echo_out
+echo_done:
+    ldr x0, =str_nl
     bl uart_puts
-    b 1b
+    ldp x19, x30, [sp], #16
+    b shell_loop
 
 do_nettest:
     bl nettest
-    b 1b
+    b shell_loop
 
 do_pingtest:
     bl pingtest
-    b 1b
+    b shell_loop
 
 do_dhcptest:
     bl dhcptest
-    b 1b
+    b shell_loop
 
 do_tcptest:
     bl tcptest
-    b 1b
+    b shell_loop
 
 do_malloc:
     /* 分配 1 页 (4KB) */
@@ -2527,13 +2483,13 @@ do_malloc:
     bl print_dec
     ldr x0, =str_nl
     bl uart_puts
-    b 1b
+    b shell_loop
 
 do_mmu:
     bl mmu_init
     ldr x0, =str_mmu_ok
     bl uart_puts
-    b 1b
+    b shell_loop
 
 do_blk:
     /* 读扇区 0 */
@@ -2577,7 +2533,7 @@ do_blk:
     b.lt 3b
     ldr x0, =str_nl
     bl uart_puts
-    b 1b
+    b shell_loop
 
 do_writetest:
     /* 填 512 字节 'W' 到 net_txbuf */
@@ -2613,11 +2569,11 @@ do_writetest:
     b.lt 2b
     ldr x0, =str_nl
     bl uart_puts
-    b 1b
+    b shell_loop
 
 do_wget:
     bl wget
-    b 1b
+    b shell_loop
 
 /* elf_load: 从扇区 200 读 ELF, 加载段到内存, 跳转入口 */
 elf_load:
@@ -2686,7 +2642,7 @@ elf_bad:
 
 do_run:
     bl elf_load
-    b 1b
+    b shell_loop
 
 do_ls:
     /* 解析选项: -a (bit0), -l (bit1); 支持 "ls -a -l" / "ls -al" */
@@ -2728,7 +2684,7 @@ do_ls_spc:
 do_ls_run:
     mov x0, x19
     bl fs_ls
-    b 1b
+    b shell_loop
 
 do_cat:
     /* 文件名: input_buf + 4 跳过 "cat " 后跳过空格 */
@@ -2740,7 +2696,34 @@ do_cat:
     add x0, x0, #1
     b 3b
 4:  bl fs_cat
-    b 1b
+    b shell_loop
+
+/* ============ 电源管理 (PSCI / QEMU System Reset) ============
+ * QEMU virt 平台的 PSCI 通过 HVC 陷入 EL3 (QEMU 提供 PSCI 实现):
+ *   PSCI_SYSTEM_OFF = 0x84000008  -> 退出 QEMU (关机)
+ *   PSCI_SYSTEM_RESET = 0x84000009 -> 重启 QEMU
+ * x0 = 功能号, hvc #0
+ */
+do_poweroff:
+    ldr x0, =str_poweroff
+    bl uart_puts
+    ldr x0, =0x84000008         /* PSCI_SYSTEM_OFF */
+    hvc #0
+    /* 若 PSCI 不可用, 退化为 wfi 等待 */
+1:  wfi
+    b shell_loop
+
+do_halt:
+    ldr x0, =str_halted
+    bl uart_puts
+    b halt
+
+do_reboot:
+    ldr x0, =str_reboot
+    bl uart_puts
+    ldr x0, =0x84000009         /* PSCI_SYSTEM_RESET */
+    hvc #0
+    b halt
 
 .section .rodata
 cmd_help:    .asciz "help"
@@ -2968,3 +2951,43 @@ str_ls_dot:    .asciz ".\r\n"
 str_ls_dotdot: .asciz "..\r\n"
 str_ls_dot_l:  .asciz "drwxr-xr-x 0 .\r\n"
 str_ls_dotdot_l: .asciz "drwxr-xr-x 0 ..\r\n"
+
+.section .rodata
+cmd_poweroff: .asciz "poweroff"
+cmd_shutdown: .asciz "shutdown"
+cmd_halt:     .asciz "halt"
+cmd_reboot:   .asciz "reboot"
+str_poweroff: .asciz "[PWR] 系统正在关机...\r\n"
+str_halted:   .asciz "[PWR] CPU 已停止 (wfi)\r\n"
+str_reboot:   .asciz "[PWR] 系统正在重启...\r\n"
+
+/* 分类名表 (按 cmd_table 的 cat ID 顺序) */
+.section .rodata
+.align 3
+str_cmd_ok:  .asciz "[CMD] "
+str_cmd_cat: .asciz " [category: "
+str_cmd_end: .asciz "]"
+cat_names:
+    .quad cat_SYSTEM
+    .quad cat_FILESYS
+    .quad cat_NETWORK
+    .quad cat_PROCESS
+    .quad cat_MEMORY
+    .quad cat_STORAGE
+    .quad cat_SECURITY
+    .quad cat_UTILITY
+    .quad cat_DEVEL
+    .quad cat_LIBRARY
+cat_SYSTEM:   .asciz "SYSTEM"
+cat_FILESYS:  .asciz "FILESYS"
+cat_NETWORK:  .asciz "NETWORK"
+cat_PROCESS:  .asciz "PROCESS"
+cat_MEMORY:   .asciz "MEMORY"
+cat_STORAGE:  .asciz "STORAGE"
+cat_SECURITY: .asciz "SECURITY"
+cat_UTILITY:  .asciz "UTILITY"
+cat_DEVEL:    .asciz "DEVEL"
+cat_LIBRARY:  .asciz "LIBRARY"
+
+/* 1000 条命令注册表 + 名称字符串 */
+.include "cmdtable.inc"

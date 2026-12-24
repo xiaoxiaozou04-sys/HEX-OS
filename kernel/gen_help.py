@@ -1036,6 +1036,31 @@ def build():
                 data[key].pop()
                 total -= 1
                 break
+    # 去重: 同名命令只保留首次出现, 保证 1000 条命令名唯一
+    seen = set()
+    for key, _, _, _ in CATEGORIES:
+        uniq = []
+        for item in data[key]:
+            if item[0] not in seen:
+                seen.add(item[0])
+                uniq.append(item)
+        data[key] = uniq
+    # 补到每类 100 条、总数 1000，用保留名
+    idx = 1
+    for key, _, _, _ in CATEGORIES:
+        while len(data[key]) < 100:
+            cand = f"x{key.lower()}{idx}"
+            if cand not in seen:
+                seen.add(cand)
+                data[key].append((cand, "", "reserved extension", "预留扩展"))
+            idx += 1
+    total = sum(len(data[key]) for key in [c[0] for c in CATEGORIES])
+    while total > 1000:
+        for key in reversed([c[0] for c in CATEGORIES]):
+            if len(data[key]) > 100:
+                data[key].pop()
+                total -= 1
+                break
     help_en = []
     help_zh = []
     help_en.append("HEX-OS command list ({n} commands)".format(n=1000))
