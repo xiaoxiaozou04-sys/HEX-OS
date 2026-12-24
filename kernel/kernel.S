@@ -2141,6 +2141,7 @@ blk_buf:      .skip 4096   /* 块读缓冲 (header+data+status) */
 blk_avail_idx: .skip 2     /* blk available ring 当前 idx */
 blk_last_used: .skip 2     /* blk used ring 上次 idx */
 tick_count:   .skip 8      /* timer tick 计数器 */
+lang:         .skip 4      /* 显示语言: 0=en, 1=zh-cn */
 
 .section .text
 shell:
@@ -2162,9 +2163,16 @@ shell:
     ldr x0, =input_buf
 
     /* help */
+    ldr x0, =input_buf
     ldr x1, =cmd_help
     bl starts_with
     cbnz w0, do_help
+
+    /* lang */
+    ldr x0, =input_buf
+    ldr x1, =cmd_lang
+    bl starts_with
+    cbnz w0, do_lang
 
     /* version */
     ldr x0, =input_buf
@@ -2270,9 +2278,71 @@ shell:
     b 1b
 
 do_help:
-    ldr x0, =str_help1
+    ldr x0, =lang
+    ldr w1, [x0]
+    cbnz w1, 2f
+    ldr x0, =help_en
     bl uart_puts
-    ldr x0, =str_help2
+    b 1b
+2:  ldr x0, =help_zh
+    bl uart_puts
+    b 1b
+
+/* do_lang: lang set zh-cn / lang set en 切换语言 */
+do_lang:
+    ldr x0, =input_buf
+    add x0, x0, #4            /* 跳过 "lang" */
+lang_skip:
+    ldrb w1, [x0]
+    cmp w1, #' '
+    b.eq lang_spc
+    cmp w1, #0
+    b.eq lang_bad
+    add x0, x0, #1
+    b lang_skip
+lang_spc:
+    add x0, x0, #1            /* 跳过空格 */
+    /* 检查 "set" */
+    ldr x1, =str_set
+lang_cmp:
+    ldrb w2, [x0]
+    ldrb w3, [x1]
+    cbz w3, lang_arg
+    cmp w2, w3
+    b.ne lang_bad
+    add x0, x0, #1
+    add x1, x1, #1
+    b lang_cmp
+lang_arg:
+    /* 跳过空格 */
+    ldrb w2, [x0]
+    cmp w2, #' '
+    b.ne lang_chk
+    add x0, x0, #1
+    b lang_arg
+lang_chk:
+    /* 检查 "zh-cn" 或 "en" */
+    ldrb w2, [x0]
+    cmp w2, #'z'
+    b.eq lang_zh
+    cmp w2, #'e'
+    b.eq lang_en
+    b lang_bad
+lang_zh:
+    ldr x1, =lang
+    mov w2, #1
+    str w2, [x1]
+    ldr x0, =str_langzh
+    bl uart_puts
+    b 1b
+lang_en:
+    ldr x1, =lang
+    str wzr, [x1]
+    ldr x0, =str_langen
+    bl uart_puts
+    b 1b
+lang_bad:
+    ldr x0, =str_langusage
     bl uart_puts
     b 1b
 
@@ -2590,6 +2660,7 @@ do_cat:
 
 .section .rodata
 cmd_help:    .asciz "help"
+cmd_lang:    .asciz "lang"
 cmd_version: .asciz "version"
 cmd_clear:   .asciz "clear"
 cmd_hex:     .asciz "hex"
@@ -2797,3 +2868,12 @@ str_badelf: .asciz "[RUN] 不是有效的 ELF 文件\r\n"
 
 .section .rodata
 str_far: .asciz " far = "
+
+.section .rodata
+str_set:      .asciz "set"
+str_langzh:   .asciz "[LANG] 已切换到中文\r\n"
+str_langen:   .asciz "[LANG] switched to English\r\n"
+str_langusage: .asciz "[LANG] 用法: lang set zh-cn | lang set en\r\n"
+
+/* 1000 条指令的 help 文本 (英文+中文), 由 gen_help.py 生成 */
+.include "helpdata.inc"
